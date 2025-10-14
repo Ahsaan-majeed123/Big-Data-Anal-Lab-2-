@@ -1,28 +1,57 @@
+version: '3.8'
+
 services:
-  mongodb:
-    image: mongo:latest
-    container_name: mongodb-crud-app  # Changed name
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: namenode
     restart: always
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
     ports:
-      - "27018:27017"  # Changed port to avoid conflict
+      - "9870:9870"   # HDFS Web UI port for browser access
+      - "9000:9000"   # HDFS Service port for client connections
+    environment:
+      - CLUSTER_NAME=hadoop-cluster
+      - INIT_DAEMON_STEP=1
     volumes:
-      - mongodb_data:/data/db
+      - hadoop_namenode:/hadoop/dfs/name  # Persistent storage for namenode metadata
+      - ./hdfs-data:/hdfs-data  # Shared data directory with host
+    env_file:
+      - .env
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: datanode
+    restart: always
+    depends_on:
+      - namenode  # Requires namenode to be running first
+    environment:
+      SERVICE_PRECONDITION: "namenode:9870"  # Wait for namenode web UI to be ready
+    volumes:
+      - hadoop_datanode:/hadoop/dfs/data  # Persistent storage for actual data blocks
+      - ./hdfs-data:/hdfs-data  # Shared data directory with host
+    env_file:
+      - .env
 
   app:
-    build: .
-    container_name: python-crud-app  # Changed name
+    build: .  # Build application from Dockerfile in current directory
+    container_name: hadoop-crud-app
     restart: always
-    environment:
-      MONGO_URI: mongodb://admin:password123@mongodb-crud-app:27017/
-    ports:
-      - "8001:8000"  # Changed port
     depends_on:
-      - mongodb
+      - namenode
+      - datanode  # Wait for both Hadoop services to start
+    ports:
+      - "8001:8000"  # Expose application on port 8001
     volumes:
-      - .:/app
+      - .:/app  # Mount current directory for live code changes
+      - ./hdfs-data:/hdfs-data  # Shared HDFS data access
+    environment:
+      - HDFS_HOST=namenode  # Connect to namenode service
+      - HDFS_PORT=9000  # HDFS service port
+      - HDFS_WEB_PORT=9870  # HDFS web interface port
+      - HDFS_USER=root  # HDFS user for operations
+      - HDFS_BASE_PATH=/user/crud_data  # Base path for application data in HDFS
+    env_file:
+      - .env
 
 volumes:
-  mongodb_data:
+  hadoop_namenode:  # Persistent volume for namenode data
+  hadoop_datanode:  # Persistent volume for datanode data
